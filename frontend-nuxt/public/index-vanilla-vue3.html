@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Product Search - Vue 3</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+</head>
+<body class="bg-gray-50">
+  <div id="app">
+    <div class="max-w-7xl mx-auto px-4 py-8">
+      <!-- Search Box -->
+      <div class="bg-white rounded-lg shadow-md p-6 mb-8">
+        <div class="relative mb-4">
+          <input
+            v-model="searchQuery"
+            @input="handleSearch"
+            type="text"
+            placeholder="Search products..."
+            class="w-full px-4 py-3 pr-12 text-lg border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+          />
+          <span class="absolute right-4 top-1/2 -translate-y-1/2 text-2xl">
+            🔍
+          </span>
+        </div>
+
+        <!-- Filters -->
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="cat in categories"
+            :key="cat.value"
+            @click="filterByCategory(cat.value)"
+            :class="[
+              'px-4 py-2 rounded-lg border-2 transition-all',
+              selectedCategory === cat.value
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'border-gray-300 hover:border-blue-600 hover:text-blue-600'
+            ]"
+          >
+            {{ cat.label }}
+          </button>
+        </div>
+
+        <!-- Info -->
+        <div class="mt-4 text-sm text-gray-600">
+          <span>Total: {{ totalElements }} products</span>
+          <span class="ml-4">Page: {{ currentPage + 1 }} / {{ totalPages }}</span>
+        </div>
+      </div>
+
+      <!-- Loading State -->
+      <div v-if="loading" class="text-center py-20">
+        <div class="inline-block w-16 h-16 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-4"></div>
+        <p class="text-gray-700 text-xl">Loading products...</p>
+      </div>
+
+      <!-- Error State -->
+      <div v-else-if="error" class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-lg mb-8">
+        <p class="font-bold">❌ Error</p>
+        <p>{{ error }}</p>
+      </div>
+
+      <!-- Products Grid -->
+      <div v-else-if="products.length > 0" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+        <div
+          v-for="product in products"
+          :key="product.id"
+          class="bg-white rounded-lg shadow-md p-6 hover:shadow-xl transition-shadow"
+        >
+          <h3 class="text-xl font-bold text-gray-800 mb-2">
+            {{ product.name }}
+          </h3>
+          <p class="text-gray-600 mb-4 line-clamp-2">
+            {{ product.description }}
+          </p>
+          <div class="flex justify-between items-center">
+            <span class="text-2xl font-bold text-blue-600">
+              ${{ product.price }}
+            </span>
+            <span class="text-sm text-gray-500">
+              {{ product.category }}
+            </span>
+          </div>
+          <div class="mt-4 text-sm text-gray-500">
+            <span>Stock: {{ product.quantity }}</span>
+            <span class="ml-4">{{ product.brand }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Empty State -->
+      <div v-else class="bg-white rounded-lg shadow-md text-center py-20">
+        <div class="text-6xl mb-4 opacity-30">📦</div>
+        <h3 class="text-2xl font-bold text-gray-800 mb-2">No products found</h3>
+        <p class="text-gray-600">Try adjusting your search or filters</p>
+      </div>
+
+      <!-- Pagination -->
+      <div v-if="totalPages > 1" class="flex justify-center gap-2 mt-8">
+        <button
+          @click="goToPage(currentPage - 1)"
+          :disabled="currentPage === 0"
+          class="px-4 py-2 rounded-lg border-2 border-gray-300 hover:border-blue-600 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          ← Previous
+        </button>
+        
+        <button
+          v-for="page in visiblePages"
+          :key="page"
+          @click="goToPage(page)"
+          :class="[
+            'px-4 py-2 rounded-lg border-2 transition-all',
+            currentPage === page
+              ? 'bg-blue-600 text-white border-blue-600'
+              : 'border-gray-300 hover:border-blue-600'
+          ]"
+        >
+          {{ page + 1 }}
+        </button>
+        
+        <button
+          @click="goToPage(currentPage + 1)"
+          :disabled="currentPage >= totalPages - 1"
+          class="px-4 py-2 rounded-lg border-2 border-gray-300 hover:border-blue-600 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          Next →
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const { createApp, ref, computed, onMounted } = Vue
+
+    createApp({
+      setup() {
+        // API Base URL
+        const API_BASE = 'http://localhost:8080/api'
+
+        // State
+        const products = ref([])
+        const loading = ref(false)
+        const error = ref(null)
+        const searchQuery = ref('')
+        const selectedCategory = ref(null)
+        const currentPage = ref(0)
+        const pageSize = ref(12)
+        const totalElements = ref(0)
+        const totalPages = ref(0)
+
+        // Debounce
+        let debounceTimeout = null
+
+        // Categories
+        const categories = [
+          { label: 'All Products', value: null },
+          { label: 'Electronics', value: 'Electronics' },
+          { label: 'Furniture', value: 'Furniture' },
+          { label: 'Stationery', value: 'Stationery' }
+        ]
+
+        // Computed
+        const visiblePages = computed(() => {
+          const pages = []
+          const maxVisible = 5
+          let start = Math.max(0, currentPage.value - Math.floor(maxVisible / 2))
+          let end = Math.min(totalPages.value, start + maxVisible)
+          
+          if (end - start < maxVisible) {
+            start = Math.max(0, end - maxVisible)
+          }
+          
+          for (let i = start; i < end; i++) {
+            pages.push(i)
+          }
+          
+          return pages
+        })
+
+        // Methods
+        async function fetchProducts() {
+          loading.value = true
+          error.value = null
+
+          try {
+            // Build query params
+            const params = new URLSearchParams({
+              page: currentPage.value,
+              size: pageSize.value,
+              sortBy: 'name',
+              sortDir: 'ASC'
+            })
+
+            if (searchQuery.value && searchQuery.value.length >= 3) {
+              params.append('search', searchQuery.value)
+            }
+
+            if (selectedCategory.value) {
+              params.append('category', selectedCategory.value)
+            }
+
+            // Fetch data
+            const response = await fetch(`${API_BASE}/products/paged?${params}`)
+            
+            if (!response.ok) {
+              throw new Error(`HTTP error! status: ${response.status}`)
+            }
+
+            const data = await response.json()
+            
+            products.value = data.content || []
+            totalElements.value = data.totalElements || 0
+            totalPages.value = data.totalPages || 0
+          } catch (err) {
+            error.value = err.message
+            console.error('Error fetching products:', err)
+          } finally {
+            loading.value = false
+          }
+        }
+
+        function handleSearch() {
+          // Clear previous timeout
+          if (debounceTimeout) {
+            clearTimeout(debounceTimeout)
+          }
+
+          // Debounce search (300ms)
+          debounceTimeout = setTimeout(() => {
+            currentPage.value = 0
+            fetchProducts()
+          }, 300)
+        }
+
+        function filterByCategory(category) {
+          selectedCategory.value = category
+          currentPage.value = 0
+          fetchProducts()
+        }
+
+        function goToPage(page) {
+          if (page >= 0 && page < totalPages.value) {
+            currentPage.value = page
+            fetchProducts()
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+          }
+        }
+
+        // Load products on mount
+        onMounted(() => {
+          fetchProducts()
+        })
+
+        return {
+          products,
+          loading,
+          error,
+          searchQuery,
+          selectedCategory,
+          currentPage,
+          totalElements,
+          totalPages,
+          categories,
+          visiblePages,
+          handleSearch,
+          filterByCategory,
+          goToPage
+        }
+      }
+    }).mount('#app')
+  </script>
+
+  <style>
+    .line-clamp-2 {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+  </style>
+</body>
+</html>
